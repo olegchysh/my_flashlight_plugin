@@ -1,0 +1,55 @@
+name: Setup
+on:
+  push:
+    branches: [setup]
+permissions:
+  contents: write
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: setup
+          path: s
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: a
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Build
+        run: |
+          set -o pipefail
+          {
+          set -ex
+          flutter create --template=plugin --platforms=android -a kotlin --org com.example --project-name my_flashlight_plugin gen
+          cd gen
+          rm -rf pigeon pigeons lib test android/src example/lib example/test example/integration_test
+          find . -name '*pigeon*' -not -path './.dart_tool/*' -print -exec rm -rf {} +
+          tar xzf ../s/ci/plugin.tgz
+          for p in pigeon meta plugin_platform_interface; do flutter pub remove $p || true; done
+          sed -i 's/^description:.*/description: Flutter plugin for the Android flashlight./' pubspec.yaml
+          dart format lib test example/lib
+          flutter analyze
+          flutter test
+          (cd example && flutter build apk --debug)
+          cat pubspec.yaml
+          cd ..
+          rsync -a --exclude .git --exclude build --exclude .dart_tool gen/ a/
+          } 2>&1 | tee log.txt
+      - name: Save log
+        if: always()
+        run: |
+          mkdir l && cp log.txt l/ && cd l && git init -q && git add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm logs
+          git -c http.extraheader="AUTHORIZATION: basic $(echo -n x-access-token:${{ github.token }} | base64 -w0)" push -qf https://github.com/${{ github.repository }} HEAD:refs/heads/ci-logs
+      - name: Push
+        run: |
+          cd a
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+          git add -A
+          git status --short | head -50
+          git commit -m "Add flashlight plugin"
+          git push origin main
